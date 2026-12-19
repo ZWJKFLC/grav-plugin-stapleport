@@ -1,7 +1,7 @@
 name: Stapleport
 slug: stapleport
 type: plugin
-version: 1.0.0
+version: 1.0.1
 description: Add a self-hosted tip button to a Markdown page with a wallet-free test mode.
 icon: heart
 author:
