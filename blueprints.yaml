@@ -1,0 +1,27 @@
+name: Stapleport
+slug: stapleport
+type: plugin
+version: 1.0.0
+description: Add a self-hosted tip button to a Markdown page with a wallet-free test mode.
+icon: heart
+author:
+  name: Stapleport
+  url: https://stapleport.com
+homepage: https://github.com/ZWJKFLC/grav-plugin-stapleport
+bugs: https://github.com/ZWJKFLC/grav-plugin-stapleport/issues
+license: ISC
+keywords: tips, donations, payments
+compatibility:
+  grav: ['2.0']
+dependencies:
+  - { name: grav, version: '>=2.0.0' }
+form:
+  validation: strict
+  fields:
+    enabled:
+      type: toggle
+      label: Plugin status
+      default: 1
+      options:
+        1: Enabled
+        0: Disabled
