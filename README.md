@@ -1,36 +1,42 @@
 # Stapleport for Grav
 
-Accept a fixed tip on your own site. A reader opens a checkout with a unique address and countdown, then scans the QR code, copies the address or connects a browser wallet. The server verifies payment as long as the checkout is open. Reopening the same private link resumes verification. This plugin does not grant access, change inventory, issue refunds or fulfill orders.
+Accept a fixed tip on a Grav page. The plugin creates an invoice locally in SQLite, derives a dedicated payment address from a configured Collect Hub contract, and reads cumulative on-chain receipts using your JSON-RPC endpoint. Readers can scan the address, copy it or pay using an EVM wallet. The plugin handles payment display and verification only.
 
-## Installation
+## Install and configure
 
-Use Grav 2.2.47, 64-bit PHP 8.2+ with cURL and PDO SQLite and a secure HTTPS origin. [Download the release](https://github.com/ZWJKFLC/grav-plugin-stapleport/releases/latest). Unzip the release into `user/plugins/stapleport`. Enable the plugin and put `[stapleport]` on its own line in a Markdown page. The plugin replaces that paragraph in the rendered HTML. Clear Grav and proxy caches after configuration changes.
+Use Grav 2.2.47 and 64-bit PHP 8.2+ with cURL and PDO SQLite. [Download the release](https://github.com/ZWJKFLC/grav-plugin-stapleport/releases/latest), unzip it into `user/plugins/stapleport`, and enable it. Put `[stapleport]` on its own line in a Markdown page. Clear Grav and proxy caches after changing configuration.
 
-Create an empty SQLite file in a dedicated private directory outside the document root, writable only by the PHP service account. Set the following environment variables for the PHP worker, replacing the example values. Never enter a seed or private key.
+Create an empty SQLite file in a private directory outside the document root and make it writable by the PHP service account. Configure the plugin in Grav Admin or set the following environment variables for the PHP worker. Environment variables take precedence. Put provider URLs with private credentials in `SP_RPC` only.
 
-```ini
-SP_ORIGIN=https://example.org
-SP_DB=/var/lib/stapleport/test.sqlite
-SP_TREASURY=YOUR_PUBLIC_EVM_ADDRESS
-SP_MODE=test
-SP_AMOUNT=0.99
-SP_CURRENCY=EUR
-```
+| Setting | Value |
+| --- | --- |
+| `SP_ORIGIN` | Exact site origin with no trailing slash, for example `https://example.org`. Local testing also accepts `http://127.0.0.1:8080`. |
+| `SP_DB` | Absolute path to the existing private SQLite file. Use separate files for test and live modes. |
+| `SP_TREASURY` | Public EVM address you control for receiving swept funds. Enter a public address only. |
+| `SP_MODE` | `test` or `live`. Defaults to `test`. |
+| `SP_AMOUNT` | Fixed amount with two decimal places, for example `1.00`. |
+| `SP_CURRENCY` | `USD` (default) or `EUR`. |
+| `SP_RPC` | Trusted HTTPS EVM RPC endpoint, or a loopback HTTP endpoint for local or self-hosted use. It must support JSON-RPC batches, `web3_sha3`, `finalized` and block-pinned `eth_call`. |
+| `SP_HUB` | Deployed Collect Imputations v1 Hub address on that chain. You can use a compatible deployment under your own control. |
+| `SP_CHAIN_ID` | Test chain ID (default `78756`) or `56` in live mode. Set it explicitly for any other test chain. |
 
-Use an exact origin without a trailing slash. HTTP is only supported on 127.0.0.1 for local testing. Use USD or EUR and two decimal places. Exclude sp_tip, sp_checkout and sp_status queries from caches, analytics and URL logs. Keep the browser Origin header intact. Creation is limited to one attempt per three seconds per database. Add per-client limits at your proxy. Back up the database and monitor disk usage.
+Use a synchronized RPC and a Hub deployment whose implementation and upgrade control you trust. Treat the RPC as an input to payment decisions. The plugin never needs your treasury key. The contract implementation and examples for independent reads and treasury sweeps are in [Stapleport SelfSweep](https://github.com/Stapleport/Stapleport_SelfSweep).
 
-## Test and live payments
+## Try a payment
 
-Start in test mode on Stapleport Testnet (78756). Try a small amount below 100 USDSP. The optional free test flow uses a temporary browser key, or you can claim test coins to your own address. Test payments are public and stored as simulated. On Grav 2.2.47 we [paid a test tip](https://blockscan-test.stapleport.com/tx/0xde937571955962e23a8d5590ae092d6397f749480c69c31afe6ff9e7dff9e615) of 1.06 USDSP for EUR 0.99 and confirmed the result after reload.
+In test mode, use a configured EVM development or test chain with an 18-decimal native asset. Add that chain to the payer wallet, fund the wallet with test assets through your test environment, then create a tip and send the displayed amount. The checkout reports confirmation when the configured node finalizes the exact cumulative payment. Test payments are recorded as simulated.
 
-For live tips use a separate database, a verified recipient address and SP_MODE=live. Only USDT on BNB Smart Chain (56) is supported. Confirm fees and network before sending. Live funds are real and transfers are irreversible. Live transfers were not part of this test.
+In live mode, the only supported asset is [18-decimal USDT on BNB Smart Chain](https://bscscan.com/token/0x55d398326f99059fF775485246999027B3197955). Use the exact displayed amount and keep BNB for gas. Live transfers are irreversible. To move confirmed funds to your treasury, use the Hub's sweep function from your own tooling, for example [SelfSweep](https://github.com/Stapleport/Stapleport_SelfSweep). The invoice in SQLite preserves the treasury, payment address and channel path for reconciliation and sweep.
 
-## Data and services
+## Confirmations, migration and privacy
 
-No invoice is requested until the reader submits the form. The server contacts api.stapleport.com for invoice data and a public RPC for verification. EUR tips use the ECB reference rate through api.frankfurter.dev, rounded up to US cents. Test payments use rpc-test.stapleport.com and faucet.stapleport.com. These services can see request IPs and relevant amounts or addresses. Wallet actions require user interaction. Keep checkout links private. SQLite contains invoice data and secret links. The browser keeps a submission marker to discourage duplicate payments.
+- Within the 30-minute payment window, checkout accepts the exact total, including split transfers. Partial or not-yet-finalized receipts wait for confirmation. Overpayments and payments whose timely arrival cannot be established go to manual review. The browser stops offering payment when the window closes and keeps checking for finality. Review exceptions against your RPC before asking anyone to pay again.
+- Before upgrading from v1.x, back up SQLite and reconcile outstanding checkout links. Existing unconfirmed v1 invoices go to manual review because they lack a locally pinned baseline. Existing completed records are retained. Keep the old Hub, treasury and chain details for recovery when changing those settings.
+- Each IP can create up to three invoices per minute, with a site-wide limit of 30 per minute. If a reverse proxy fronts PHP, set independent per-client limits there. Expired public checkout links are retired after 30 days when new orders are created. SQLite retains order and channel data for reconciliation. Back it up and monitor disk usage.
+- USD invoices use no external quote service. EUR requests use the ECB rate via `api.frankfurter.dev`, rounded up to the cent. The configured RPC sees your server IP and on-chain queries. The checkout browser polls only the same Grav site. Exclude `sp_tip`, `sp_checkout` and `sp_status` query URLs from proxy caches, analytics and URL logs. Keep checkout links private.
 
 ## Development
 
-The prebuilt page is included. In ui run `npm ci && npm test && npm run build`. See LICENSE and THIRD_PARTY.txt.
+The prebuilt page is included. Run `npm ci && npm test && npm run build` inside `ui`. See LICENSE and THIRD_PARTY.txt.
 
 Need help with setup or a test payment? Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, checkout links and customer details private.

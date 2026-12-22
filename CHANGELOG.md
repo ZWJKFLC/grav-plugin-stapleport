@@ -1,3 +1,13 @@
+# v2.0.0
+## 12/22/2026
+
+1. [](#improved)
+    * Create local invoices and verify received amounts through a merchant-configured Ethereum RPC and Collect Hub.
+    * Remove the hosted invoicing API and the hosted test faucet from checkout.
+    * Add per-visitor and site-wide creation limits and retire old expired checkout links.
+2. [](#breaking)
+    * Set SP_RPC and SP_HUB before enabling the upgraded checkout. Resolve unconfirmed v1 orders before upgrading.
+
 # v1.0.1
 ## 12/19/2026
 

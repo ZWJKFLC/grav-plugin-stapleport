@@ -9,29 +9,42 @@ require_once __DIR__.'/Store.php';
 
 final class Tips
 {
-    private static function settings(): ?array
+    private static function settings(array $config): ?array
     {
-        $mode = getenv('SP_MODE') ?: 'test';
-        $currency = getenv('SP_CURRENCY') ?: 'USD';
-        $total = getenv('SP_AMOUNT');
-        $path = realpath((string)getenv('SP_DB'));
+        $setting = static function (string $variable, string $key, string $default = '') use ($config): string {
+            $value = getenv($variable);
+            if ($value !== false && $value !== '') {
+                return $value;
+            }
+            $value = $config[$key] ?? null;
+            return (is_string($value) || is_int($value)) && $value !== '' ? (string) $value : $default;
+        };
+        $mode = $setting('SP_MODE', 'mode', 'test');
+        $currency = $setting('SP_CURRENCY', 'currency', 'USD');
+        $total = $setting('SP_AMOUNT', 'amount');
+        $path = realpath($setting('SP_DB', 'database'));
         $root = realpath($_SERVER['DOCUMENT_ROOT'] ?? '');
-        $wallet = (string)getenv('SP_TREASURY');
-        $origin = (string)getenv('SP_ORIGIN');
+        $wallet = $setting('SP_TREASURY', 'treasury');
+        $origin = $setting('SP_ORIGIN', 'origin');
+        $rpc = $setting('SP_RPC', 'rpc');
+        $hub = strtolower($setting('SP_HUB', 'hub'));
+        $chain = filter_var($setting('SP_CHAIN_ID', 'chain_id', $mode === 'test' ? '78756' : '56'), FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1, 'max_range' => 2147483647]]);
         if (!in_array($mode, ['live','test'], true) || !in_array($currency, ['USD','EUR'], true)
             || !preg_match('/^(0|[1-9][0-9]{0,3})\.[0-9]{2}$/D', (string)$total) || $total === '0.00'
             || !$root || !$path || str_starts_with($path, $root.'/') || !is_file($path) || !is_writable($path)
-            || !Collect::valid_treasury($wallet)
+            || !Collect::valid_treasury($wallet) || !Collect::valid_treasury($hub) || strtolower($wallet) === $hub
+            || !Collect::valid_rpc($rpc) || $chain === false || (($mode === 'live') !== ($chain === 56))
             || !preg_match('~^(https://[a-z0-9.-]+|http://127\.0\.0\.1)(:[0-9]+)?$~D', $origin)
             || explode('//', $origin)[1] !== ($_SERVER['HTTP_HOST'] ?? '')) {
             return null;
         }
-        return compact('mode','currency','total','path','wallet','origin');
+        return compact('mode','currency','total','path','wallet','origin','rpc','hub','chain');
     }
 
-    public static function button(): string
+    public static function button(array $config): string
     {
-        $s = self::settings();
+        $s = self::settings($config);
         if (!$s) {
             return '';
         }
@@ -39,7 +52,7 @@ final class Tips
         return '<form method="post" action="?sp_tip=1"><button type="submit">'.$label.' · '.$s['total'].' '.$s['currency'].'</button></form>';
     }
 
-    public static function route(): void
+    public static function route(array $config): void
     {
         if (!isset($_GET['sp_tip']) && !isset($_GET['sp_checkout']) && !isset($_GET['sp_status'])) {
             return;
@@ -48,22 +61,22 @@ final class Tips
         header('Referrer-Policy: no-referrer');
         header('X-Content-Type-Options: nosniff');
         header('X-Frame-Options: DENY');
-        $s = self::settings();
+        $s = self::settings($config);
         if (!$s || count($_GET) !== 1) {
             http_response_code(404);
             exit;
         }
         try {
-            $store = new Store($s['path'], $s['wallet'], $s['mode'] === 'test');
+            $collect = new Collect($s['mode'] === 'test', $s['rpc'], $s['hub'], $s['chain']);
+            $store = new Store($s['path'], $s['wallet'], $collect);
             if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_GET['sp_tip'] ?? '') === '1'
                 && ($_SERVER['HTTP_ORIGIN'] ?? '') === $s['origin']) {
-                $lock = fopen($s['path'].'.last', 'c+');
-                if (!$lock || !flock($lock, LOCK_EX | LOCK_NB) || (int)stream_get_contents($lock) > time()-3) {
+                if (!$store->allow_creation($_SERVER['REMOTE_ADDR'] ?? '')) {
+                    header('Retry-After: 60');
                     http_response_code(429);
-                    exit('Please wait a few seconds and retry.');
+                    exit('Please wait a minute and retry.');
                 }
-                rewind($lock);
-                fwrite($lock, (string)time());
+                $store->expire_cached_links();
                 $order = $store->order(['transactionId'=>bin2hex(random_bytes(16)),
                     'currency'=>$s['currency'],'total'=>$s['total']], null);
                 header('Location: ?sp_checkout='.$order['key'], true, 303);

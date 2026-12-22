@@ -8,26 +8,30 @@ use RuntimeException;
 
 final class Collect
 {
-    private const API = 'https://api.stapleport.com/v1/';
-    private const TEST_RPC = 'https://rpc-test.stapleport.com';
-    private const TEST_HUB = '0xc8e7104416d30bd58782d373ec59b4d4066fc8f1';
     private const NATIVE = '0x0000000000000000000000000000000000000000';
-    private const RPC = 'https://bsc-dataseed.bnbchain.org';
-    private const HUB = '0x16c171e909c29d86267150f004bdd26a6b0d2743';
     private const TOKEN = '0x55d398326f99059ff775485246999027b3197955';
     private const MAX = '115792089237316195423570985008687907853269984665640564039457584007913129639935';
 
-    private readonly string $hub;
-    private readonly string $token;
-    private readonly string $rpc;
-    public readonly int $chain;
+    public readonly string $token;
 
-    public function __construct(public readonly bool $test)
-    {
-        $this->chain = $test ? 78756 : 56;
-        $this->hub = $test ? self::TEST_HUB : self::HUB;
+    public function __construct(
+        public readonly bool $test,
+        private readonly string $rpc,
+        public readonly string $hub,
+        public readonly int $chain,
+    ) {
+        self::ensure(self::valid_rpc($rpc) && self::valid_treasury($hub));
+        self::ensure($test ? $chain > 0 && $chain <= 2147483647 && $chain !== 56 : $chain === 56);
         $this->token = $test ? self::NATIVE : self::TOKEN;
-        $this->rpc = $test ? self::TEST_RPC : self::RPC;
+    }
+
+    public static function valid_rpc(string $url): bool
+    {
+        $parts = parse_url($url);
+        return is_array($parts) && isset($parts['host'])
+            && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['fragment'])
+            && (($parts['scheme'] ?? '') === 'https'
+                || (($parts['scheme'] ?? '') === 'http' && in_array($parts['host'], ['127.0.0.1', '[::1]'], true)));
     }
 
     private static function ensure(bool $ok): void
@@ -40,24 +44,19 @@ final class Collect
     public static function valid_treasury(string $address): bool
     {
         return preg_match('/^0x[0-9a-fA-F]{40}$/D', $address) === 1
-            && !in_array(strtolower($address), [self::NATIVE, self::TEST_HUB, self::HUB, self::TOKEN], true);
+            && !in_array(strtolower($address), [self::NATIVE, self::TOKEN], true);
     }
 
-    private function request(string $url, ?array $body = null): array
+    private function http(array $body): array
     {
-        $data = $this->http($url, $body);
-        self::ensure(is_array($data) && ($url === $this->rpc || ($data['success'] ?? null) === true));
-        return $data;
-    }
-
-    private function http(string $url, ?array $body): array
-    {
-        $handle = curl_init($url);
+        $handle = curl_init($this->rpc);
         $buffer = '';
         curl_setopt_array($handle, [
             CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 8, CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_HTTPHEADER => ['Accept: application/json', 'Content-Type: application/json'],
-            CURLOPT_USERAGENT => 'Stapleport-Collect-Omnipay/1.0',
+            CURLOPT_USERAGENT => 'Grav-Stapleport/2.0',
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+            CURLOPT_POSTFIELDS => json_encode($body, JSON_THROW_ON_ERROR),
             CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$buffer): int {
                 if (strlen($buffer) + strlen($chunk) > 1048576) {
                     return 0;
@@ -66,10 +65,7 @@ final class Collect
                 return strlen($chunk);
             },
         ]);
-        if ($body !== null) {
-            curl_setopt($handle, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR));
-        }
-        self::ensure(curl_exec($handle) === true && in_array(curl_getinfo($handle, CURLINFO_RESPONSE_CODE), [200, 201], true));
+        self::ensure(curl_exec($handle) === true && curl_getinfo($handle, CURLINFO_RESPONSE_CODE) === 200);
         return json_decode($buffer, true, 32, JSON_THROW_ON_ERROR);
     }
 
@@ -79,7 +75,7 @@ final class Collect
         foreach ($calls as $id => [$method, $params]) {
             $query[] = ['id' => $id, 'method' => $method, 'params' => $params, 'jsonrpc' => '2.0'];
         }
-        $items = $this->request($this->rpc, $query);
+        $items = $this->http($query);
         self::ensure(array_is_list($items) && count($items) === count($calls));
         $results = [];
         foreach ($items as $item) {
@@ -88,6 +84,7 @@ final class Collect
                 && ($item['jsonrpc'] ?? '') === '2.0' && !isset($item['error']) && isset($item['result']));
             $results[$id] = $item['result'];
         }
+        ksort($results);
         return $results;
     }
 
@@ -99,14 +96,14 @@ final class Collect
     private static function integer(mixed $value): string
     {
         self::ensure(is_string($value) && preg_match('/^(0|[1-9][0-9]{0,77})$/D', $value)
-            && self::compare($value, self::MAX) < 0);
+            && self::compare($value, self::MAX) <= 0);
         return $value;
     }
 
     private static function due(string $amount): string
     {
         self::ensure(preg_match('/^(0|[1-9][0-9]{0,59})(?:\.([0-9]{1,18}))?$/D', $amount, $parts) === 1);
-        return self::integer(ltrim($parts[1] . str_pad($parts[2] ?? '', 18, '0'), '0'));
+        return self::integer(ltrim($parts[1] . str_pad($parts[2] ?? '', 18, '0'), '0') ?: '0');
     }
 
     private static function add(string $a, string $b, int $factor = 1): string
@@ -135,29 +132,14 @@ final class Collect
         return str_pad($hex, 64, '0', STR_PAD_LEFT);
     }
 
-    private function deployment(): void
+    private function snapshot(string $treasury, string $channel, string $tag, array $saved = []): ?array
     {
-        $list = $this->request(self::API . 'chains?project=imputations');
-        $found = 0;
-        self::ensure(is_array($list['chains'] ?? null));
-        foreach ($list['chains'] as $chain) {
-            if (($chain['chain_id'] ?? null) === $this->chain) {
-                self::ensure(($chain['source'] ?? '') === 'builtin' && ($chain['status'] ?? '') === 'active'
-                    && strtolower($chain['contracts']['Imputations'] ?? '') === $this->hub);
-                $found++;
-            }
-        }
-        self::ensure($found === 1);
-    }
-
-    private function snapshot(string $treasury, string $channel, array $saved = []): array
-    {
-        self::ensure(self::valid_treasury($treasury) && preg_match('/^[0-9a-f]{32}$/D', $channel));
-        $this->deployment();
+        self::ensure(self::valid_treasury($treasury) && strtolower($treasury) !== $this->hub
+            && preg_match('/^[0-9a-f]{32}$/D', $channel) === 1);
         $calls = [
             ['eth_chainId', []],
             ['web3_sha3', ['0x' . bin2hex($channel)]],
-            ['eth_getBlockByNumber', ['finalized', false]],
+            ['eth_getBlockByNumber', [$tag, false]],
         ];
         if ($saved) {
             self::ensure(preg_match('/^0x[1-9a-f][0-9a-f]{0,11}$/D', $saved['block'] ?? '') === 1);
@@ -172,11 +154,15 @@ final class Collect
             && preg_match('/^0x[a-f0-9]{64}$/D', $hash)
             && preg_match('/^0x[1-9a-f][0-9a-f]{0,11}$/D', $header['timestamp'] ?? ''));
         $timestamp = hexdec(substr($header['timestamp'], 2));
-        self::ensure(($this->test || $timestamp >= time() - 90) && $timestamp <= time() + 15);
+        self::ensure($timestamp >= time() - ($this->test ? 1800 : 90) && $timestamp <= time() + 15);
         if ($saved) {
             self::ensure(($head[3]['number'] ?? '') === $saved['block']
                 && ($head[3]['hash'] ?? '') === ($saved['hash'] ?? null)
-                && hexdec($block) >= hexdec($saved['block']));
+                && $path === $saved['path']);
+            if (hexdec($block) < hexdec($saved['block'])) {
+                self::ensure($tag === 'finalized');
+                return null;
+            }
         }
 
         $owner = self::word(strtolower(substr($treasury, 2)));
@@ -209,7 +195,8 @@ final class Collect
             && preg_match('/^0x0{24}[0-9a-f]{40}$/D', $account)
             && preg_match('/^0x[0-9a-f]{768}$/D', $output));
         $wallet = '0x' . substr($account, -40);
-        self::ensure(self::valid_treasury($wallet) && strtolower($treasury) !== $wallet);
+        self::ensure(self::valid_treasury($wallet) && strtolower($treasury) !== $wallet && $wallet !== $this->hub
+            && (!$saved || $wallet === $saved['wallet']));
         $words = str_split(substr($output, 2), 64);
         self::ensure(array_slice($words, 0, 4) === [$offset, $one, $offset, $pair]
             && array_slice($words, 5, 4) === [$one, $key, $asset, substr($account, 2)]
@@ -221,74 +208,45 @@ final class Collect
         return compact('path', 'wallet', 'received', 'block', 'hash', 'timestamp');
     }
 
-    private function verify(array $order, string $treasury, string $channel, string $amount, array $snap): array
-    {
-        $id = $order['id'] ?? '';
-        $created = $order['created_at']['ms'] ?? null;
-        $expiry = $order['expires_at']['ms'] ?? null;
-        self::ensure(is_string($id) && preg_match('/^[a-zA-Z0-9_-]{4,40}$/D', $id)
-            && ($order['channel'] ?? '') === $channel && ($order['kind'] ?? '') === 'order'
-            && ($order['chain_id'] ?? null) === $this->chain && strtolower($order['treasury'] ?? '') === strtolower($treasury)
-            && ($order['path'] ?? '') === $snap['path'] && strtolower($order['wallet_address'] ?? '') === $snap['wallet']
-            && strtolower($order['token']['address'] ?? '') === $this->token
-            && ($order['token']['decimals'] ?? null) === 18 && ($order['token']['is_native'] ?? null) === $this->test
-            && ($order['expect_amount'] ?? null) === self::due($amount)
-            && is_int($created) && is_int($expiry) && $created > 0 && $expiry > $created && $created <= (time() + 15) * 1000);
-        $expires = intdiv($expiry, 1000);
-        $baseline = self::integer($order['received_base'] ?? null);
-        self::integer(self::add($baseline, self::due($amount)));
-        return compact('id', 'channel', 'treasury', 'amount', 'expires', 'baseline', 'created', 'expiry')
-            + ['chain' => $this->chain, 'wallet' => $snap['wallet'], 'path' => $snap['path']];
-    }
-
     public function create(string $treasury, string $channel, string $amount): array
     {
-        self::due($amount);
-        $snap = $this->snapshot($treasury, $channel);
-        $data = $this->request(self::API . 'orders', [
-            'kind' => 'order', 'chain_id' => $this->chain, 'token' => $this->token,
-            'treasury' => $treasury, 'channel' => $channel, 'expect_amount' => $amount,
-        ]);
-        $order = $data['order'] ?? [];
-        $invoice = $this->verify($order, $treasury, $channel, $amount, $snap);
-        self::ensure(($order['status'] ?? '') === 'pending' && $invoice['expires'] > time()
-            && $invoice['baseline'] === $snap['received']);
-        return $invoice + ['block' => $snap['block'], 'hash' => $snap['hash']];
+        $due = self::due($amount);
+        self::ensure($due !== '0');
+        $snap = $this->snapshot($treasury, $channel, 'finalized');
+        $live = $this->snapshot($treasury, $channel, 'latest', $snap);
+        self::ensure($live['received'] === $snap['received']);
+        $baseline = $snap['received'];
+        self::integer(self::add($baseline, $due));
+        $id = bin2hex(random_bytes(16));
+        $expires = time() + 1800;
+        return compact('id', 'channel', 'treasury', 'amount', 'expires', 'baseline')
+            + ['chain' => $this->chain, 'hub' => $this->hub, 'token' => $this->token,
+                'wallet' => $snap['wallet'], 'path' => $snap['path'], 'block' => $snap['block'], 'hash' => $snap['hash']];
     }
 
     public function check(array $invoice): string
     {
-        $id = $invoice['id'] ?? '';
-        self::ensure(is_string($id) && preg_match('/^[a-zA-Z0-9_-]{4,40}$/D', $id) === 1);
-        $order = $this->request(self::API . 'orders/' . $id)['order'] ?? [];
-        $snap = $this->snapshot($invoice['treasury'] ?? '', $invoice['channel'] ?? '', $invoice);
-        $terms = $this->verify($order, $invoice['treasury'], $invoice['channel'], $invoice['amount'] ?? '', $snap);
-        foreach ($terms as $field => $value) {
-            self::ensure(($invoice[$field] ?? null) === $value);
+        self::ensure($invoice['chain'] === $this->chain && $invoice['hub'] === $this->hub
+            && $invoice['token'] === $this->token && is_int($invoice['expires']));
+        $baseline = self::integer($invoice['baseline']);
+        $target = self::integer(self::add($baseline, self::due($invoice['amount'])));
+        $live = $this->snapshot($invoice['treasury'], $invoice['channel'], 'latest', $invoice);
+        $final = $this->snapshot($invoice['treasury'], $invoice['channel'], 'finalized', $invoice);
+        self::ensure(!$final || (hexdec($final['block']) <= hexdec($live['block'])
+            && self::compare($final['received'], $live['received']) <= 0));
+        if ($final && (self::compare($final['received'], $baseline) < 0
+            || self::compare($final['received'], $target) > 0)) {
+            return 'review';
         }
-        $status = $order['status'] ?? '';
-        self::ensure(in_array($status, ['pending', 'funded', 'executed', 'expired'], true));
-        $baseline = $terms['baseline'];
-        $target = self::add($baseline, self::due($terms['amount']));
-        $received = $snap['received'];
-        $late = max(time(), $snap['timestamp']) >= $terms['expires'];
-        if ($status === 'expired' && !isset($order['live_received'])) {
-            self::ensure($late);
-            return $received === $baseline ? 'expired' : 'review';
-        }
-        $live = self::integer($order['live_received'] ?? null);
-        foreach ([$received, $live] as $total) {
-            if (self::compare($total, $baseline) < 0 || self::compare($total, $target) > 0) {
-                return 'review';
-            }
-        }
-        if ($late || $status === 'expired') {
-            return $late && $received === $baseline && $live === $baseline ? 'expired' : 'review';
-        }
-        if ($live === $target && $received === $target) {
-            self::ensure(hexdec($snap['block']) > hexdec($invoice['block']) && ($snap['timestamp'] + 15) * 1000 >= $invoice['created']);
+        if ($final && $final['received'] === $target && $final['timestamp'] < $invoice['expires']) {
             return $this->test ? 'simulated' : 'paid';
         }
-        return $live === $baseline && $received === $baseline ? 'pending' : 'confirming';
+        if ($final && $final['timestamp'] >= $invoice['expires']) {
+            return $live['received'] === $baseline ? 'expired' : 'review';
+        }
+        if ($live['received'] !== $baseline || time() >= $invoice['expires']) {
+            return 'confirming';
+        }
+        return 'pending';
     }
 }

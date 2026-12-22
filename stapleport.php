@@ -16,14 +16,14 @@ class StapleportPlugin extends Plugin
     public function start(): void
     {
         if (!$this->isAdmin()) {
-            Tips::route();
+            Tips::route($this->config());
         }
     }
 
     public function render(): void
     {
         if (!$this->isAdmin()) {
-            $this->grav->output = str_replace('<p>[stapleport]</p>', Tips::button(), $this->grav->output);
+            $this->grav->output = str_replace('<p>[stapleport]</p>', Tips::button($this->config()), $this->grav->output);
         }
     }
 }

@@ -1,8 +1,8 @@
 name: Stapleport
 slug: stapleport
 type: plugin
-version: 1.0.1
-description: Add a self-hosted tip button to a Markdown page with a wallet-free test mode.
+version: 2.0.0
+description: Add a self-hosted tip button to a Markdown page with direct on-chain payment verification.
 icon: heart
 author:
   name: Stapleport
@@ -25,3 +25,45 @@ form:
       options:
         1: Enabled
         0: Disabled
+    origin:
+      type: text
+      label: Site origin
+      help: Exact origin including scheme, with no trailing slash.
+    database:
+      type: text
+      label: Private SQLite path
+      help: Absolute path to a writable file outside the web root.
+    treasury:
+      type: text
+      label: Treasury address
+      help: Enter your public EVM address.
+    mode:
+      type: select
+      label: Payment mode
+      default: test
+      options:
+        test: Test
+        live: Live
+    amount:
+      type: text
+      label: Tip amount
+      help: Use a fixed amount with two decimal places.
+    currency:
+      type: select
+      label: Tip currency
+      default: USD
+      options:
+        USD: USD
+        EUR: EUR
+    rpc:
+      type: text
+      label: Public RPC URL
+      help: Use the SP_RPC environment variable for URLs containing private credentials.
+    hub:
+      type: text
+      label: Collect Hub address
+      help: Public address of the contract on the selected chain.
+    chain_id:
+      type: text
+      label: Chain ID
+      help: Defaults to 78756 in test mode and 56 in live mode.
