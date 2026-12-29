@@ -1,3 +1,9 @@
+# v2.0.1
+## 12/29/2026
+
+1. [](#improved)
+    * Added the support email to the setup guide and plugin details.
+
 # v2.0.0
 ## 12/22/2026
 

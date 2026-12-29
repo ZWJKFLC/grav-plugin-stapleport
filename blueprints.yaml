@@ -1,11 +1,12 @@
 name: Stapleport
 slug: stapleport
 type: plugin
-version: 2.0.0
+version: 2.0.1
 description: Add a self-hosted tip button to a Markdown page with direct on-chain payment verification.
 icon: heart
 author:
   name: Stapleport
+  email: agent@stapleport.com
   url: https://stapleport.com
 homepage: https://github.com/ZWJKFLC/grav-plugin-stapleport
 bugs: https://github.com/ZWJKFLC/grav-plugin-stapleport/issues
