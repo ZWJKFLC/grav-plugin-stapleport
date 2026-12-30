@@ -17,10 +17,10 @@ Create an empty SQLite file in a private directory outside the document root and
 | `SP_AMOUNT` | Fixed amount with two decimal places, for example `1.00`. |
 | `SP_CURRENCY` | `USD` (default) or `EUR`. |
 | `SP_RPC` | Trusted HTTPS EVM RPC endpoint, or a loopback HTTP endpoint for local or self-hosted use. It must support JSON-RPC batches, `web3_sha3`, `finalized` and block-pinned `eth_call`. |
-| `SP_HUB` | Deployed Collect Imputations v1 Hub address on that chain. You can use a compatible deployment under your own control. |
+| `SP_HUB` | Address of a compatible Collect Imputations v1 Hub already deployed on the selected chain. |
 | `SP_CHAIN_ID` | Test chain ID (default `78756`) or `56` in live mode. Set it explicitly for any other test chain. |
 
-Use a synchronized RPC and a Hub deployment whose implementation and upgrade control you trust. Treat the RPC as an input to payment decisions. The plugin never needs your treasury key. The contract implementation and examples for independent reads and treasury sweeps are in [Stapleport SelfSweep](https://github.com/Stapleport/Stapleport_SelfSweep).
+Use a synchronized RPC and a Hub deployment whose implementation and upgrade control you trust. Treat the RPC as an input to payment decisions. The plugin never needs your treasury key. [Stapleport SelfSweep](https://github.com/Stapleport/Stapleport_SelfSweep) provides tools for reading on-chain data and sweeping funds to your treasury. Neither the plugin nor SelfSweep includes the Solidity source code or deployment scripts for the production Collect Hub.
 
 ## Try a payment
 
